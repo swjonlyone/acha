@@ -42,6 +42,11 @@ function localDateString(date = new Date()) {
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 }
+// 只取年月日，避免資料庫或瀏覽器帶回時間戳時，年曆對不上。
+function dateKey(value) {
+  const match = String(value || '').match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
 const today = () => localDateString();
 const num = value => (value === null || value === undefined || (typeof value === 'string' && value.trim() === '')) ? null : (Number.isFinite(Number(value)) ? Number(value) : null);
 const moneyDate = d => new Date(`${d}T00:00:00`);
@@ -1156,13 +1161,25 @@ function monthCalendarCells(year, month, logged, selected) {
   }
   return cells.join('');
 }
+function yearLoggedHint(months) {
+  if (!months.length) return '有記的日子會亮起來';
+  if (months.length === 1) return `有記的日子會亮起來，目前在 ${months[0]} 月`;
+  if (months.length === 2) return `有記的日子會亮起來，目前在 ${months[0]} 月、${months[1]} 月`;
+  const consecutive = months[months.length - 1] - months[0] === months.length - 1;
+  if (consecutive) return `有記的日子會亮起來，目前在 ${months[0]}–${months[months.length - 1]} 月`;
+  return '有記的日子會亮起來';
+}
 function yearCalendarHTML(year, rows) {
-  const logged = new Set(rows.map(row => row.log_date).filter(Boolean));
+  const logged = new Set(rows.map(row => dateKey(row.log_date)).filter(Boolean));
+  const monthsWithLogs = [];
   const board = Array.from({ length: 12 }, (_, index) => {
     const month = index + 1;
-    return `<div class="cal-month"><strong>${month} 月</strong>${weekdayHeads()}<div class="cal-grid">${monthCalendarCells(Number(year), month, logged, '')}</div></div>`;
+    const prefix = `${year}-${String(month).padStart(2, '0')}`;
+    const hasLogs = [...logged].some(key => key.startsWith(prefix));
+    if (hasLogs) monthsWithLogs.push(month);
+    return `<div class="cal-month${hasLogs ? ' has-logs' : ''}"><strong>${month} 月</strong>${weekdayHeads()}<div class="cal-grid">${monthCalendarCells(Number(year), month, logged, '')}</div></div>`;
   }).join('');
-  return `<div class="year-calendar"><div class="section-head summary-chart-head"><h3>一年的紀錄</h3><span>有記的日子會亮起來</span></div><div class="cal-board">${board}</div></div>`;
+  return `<div class="year-calendar"><div class="section-head summary-chart-head"><h3>一年的紀錄</h3><span>${yearLoggedHint(monthsWithLogs)}</span></div><div class="cal-board">${board}</div></div>`;
 }
 const SUMMARY_LINE = '#3f6f66';
 const SUMMARY_LINE_SOFT = '#9dc8b4';
@@ -1172,13 +1189,16 @@ function igKind() {
   const kind = new URLSearchParams(location.search).get('ig');
   return kind === 'month' || kind === 'year' ? kind : '';
 }
+function dayNumber(date) {
+  return Math.round(moneyDate(date).getTime() / 86400000);
+}
 function longestStreak(rows) {
-  const dates = [...new Set(rows.map(row => row.log_date).filter(Boolean))].sort();
+  const dates = [...new Set(rows.map(row => dateKey(row.log_date)).filter(Boolean))].sort();
   let best = 0;
   let run = 0;
   let prev = '';
   dates.forEach(date => {
-    run = prev && moneyDate(date) - moneyDate(prev) === 86400000 ? run + 1 : 1;
+    run = prev && dayNumber(date) - dayNumber(prev) === 1 ? run + 1 : 1;
     if (run > best) best = run;
     prev = date;
   });
@@ -1267,7 +1287,7 @@ function summaryViewHTML({ scope, rows, prev, stats: s, sentence, charts, detail
     catBlock('habit', '生活習慣', habitInner(rows)),
     catBlock('body', '體重與身體', bodyInner(s, charts, details))
   ].join('');
-  const head = chrome ? `<div class="card summary-switch-card"><div class="section-head"><h2>${chrome.title}</h2></div></div>` : '';
+  const head = chrome ? `<div class="card summary-switch-card"><div class="section-head"><h2>${chrome.title}</h2>${summarySwitch(chrome.active)}</div></div>` : '';
   const sample = sampleKind() && !paidAccess ? '<p class="summary-line sample-note">這是示範資料，不是你的紀錄。<a href="?demo=1&locale=zh-TW">回到空白體驗，自己記一餐</a></p>' : '';
   return `${sample}${head}${cats}${sentence ? `<p class="summary-line">${sentence}</p>` : ''}`;
 }
@@ -1337,8 +1357,8 @@ function prevDate(date) {
   return localDateString(cursor);
 }
 function streakEnding(date) {
-  const dates = new Set(cache.map(row => row.log_date).filter(Boolean));
-  let cursor = date, count = 0;
+  const dates = new Set(cache.map(row => dateKey(row.log_date)).filter(Boolean));
+  let cursor = dateKey(date), count = 0;
   while (cursor && dates.has(cursor)) {
     count += 1;
     cursor = prevDate(cursor);
@@ -1346,11 +1366,11 @@ function streakEnding(date) {
   return count;
 }
 function encouragement(count) {
-  if (count >= 30) return '整整 30 天，謝謝你一直陪自己。';
-  if (count >= 25) return '25 天，快一整個月了，很穩。';
-  if (count >= 20) return '20 天了，外食也能好好照顧自己。';
-  if (count >= 15) return '半個月都有記，習慣慢慢長出來了。';
-  if (count >= 7) return '一連記了 7 天，這樣就很好，辛苦了。';
+  if (count >= 30) return `整整 ${count} 天，謝謝你一直陪自己。`;
+  if (count >= 25) return `${count} 天，快一整個月了，很穩。`;
+  if (count >= 20) return `${count} 天了，外食也能好好照顧自己。`;
+  if (count >= 15) return `${count} 天都有記，習慣慢慢長出來了。`;
+  if (count >= 7) return `一連記了 ${count} 天，這樣就很好，辛苦了。`;
   return '';
 }
 function renderTodayCalendar() {
@@ -1360,7 +1380,7 @@ function renderTodayCalendar() {
   const [year, month] = selected.split('-').map(Number);
   if (!year || !month) return;
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
-  const logged = new Set(cache.filter(row => row.log_date && row.log_date.startsWith(prefix)).map(row => row.log_date));
+  const logged = new Set(cache.map(row => dateKey(row.log_date)).filter(key => key.startsWith(prefix)));
   const note = encouragement(streakEnding(selected));
   root.innerHTML = `<div class="section-head"><h2>${month} 月紀錄</h2><span>記完的日子會亮起來</span></div>${weekdayHeads()}<div class="cal-grid today-cal-grid">${monthCalendarCells(year, month, logged, selected)}</div>${note ? `<p class="summary-line">${note}</p>` : ''}`;
 }
@@ -1435,6 +1455,12 @@ function renderYear() {
   if (list) list.innerHTML = months || '<p class="subtle">今年還沒有記錄。</p>';
   paintCharts(charts);
   renderIgExample();
+  revealLoggedYearMonths();
+}
+function revealLoggedYearMonths() {
+  const yearView = $('yearView');
+  if (!yearView || yearView.classList.contains('hidden')) return;
+  yearView.querySelector('.cal-month.has-logs')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 function selectedMonth() { return $('monthPicker').value || today().slice(0, 7); }
 function monthRows(month) { return sortRows(cache.filter(x => x.log_date.startsWith(month))); }
