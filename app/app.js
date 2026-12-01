@@ -251,12 +251,11 @@ function demoSeed() {
   return rows;
 }
 function demoRows() {
-  const sample = sampleKind();
-  if (sample === 'year') return richDemoRows();
-  if (sample === 'month') return demoSeed();
-  return [];
+  // ?demo=1 與 &sample=year 用同一包今年的示範紀錄。&sample=month 維持近兩週。
+  if (sampleKind() === 'month') return demoSeed();
+  return richDemoRows();
 }
-// ?demo=1&sample=year 用今年的示範紀錄看完整月／年；?ig=month 或 ?ig=year 只顯示分享圖。
+// ?demo=1 與 ?demo=1&sample=year 用今年的示範紀錄看完整月／年；?sample=month 用近兩週。?ig=month 或 ?ig=year 只顯示分享圖。
 function richDemoRows() {
   const rows = [];
   const end = new Date();
@@ -309,7 +308,11 @@ function richDemoRows() {
 }
 function preferSampleMonth() {
   if (preferSampleMonth.done) return;
-  if (new URLSearchParams(location.search).get('sample') !== 'year') return;
+  // 今年示範資料在月初可能還沒記到這個月。有資料的最近一個月才看得到月總結。
+  // 只動示範；正式紀錄維持使用者自己選的月份。&sample=month 也維持原樣。
+  const kind = sampleKind();
+  const richDemo = isDemo() && !paidAccess && kind !== 'month';
+  if (kind !== 'year' && !richDemo) return;
   let best = '';
   const counts = new Map();
   cache.forEach(row => {
@@ -1288,7 +1291,8 @@ function summaryViewHTML({ scope, rows, prev, stats: s, sentence, charts, detail
     catBlock('body', '體重與身體', bodyInner(s, charts, details))
   ].join('');
   const head = chrome ? `<div class="card summary-switch-card"><div class="section-head"><h2>${chrome.title}</h2>${summarySwitch(chrome.active)}</div></div>` : '';
-  const sample = sampleKind() && !paidAccess ? '<p class="summary-line sample-note">這是示範資料，不是你的紀錄。<a href="?demo=1&locale=zh-TW">回到空白體驗，自己記一餐</a></p>' : '';
+  const sampleBack = sampleKind() ? '<a href="?demo=1&locale=zh-TW">回到免費體驗，自己記一餐</a>' : '';
+  const sample = isDemo() && !paidAccess ? `<p class="summary-line sample-note">這是示範資料，不是你的紀錄。${sampleBack}</p>` : '';
   return `${sample}${head}${cats}${sentence ? `<p class="summary-line">${sentence}</p>` : ''}`;
 }
 function paintCharts(charts) {
