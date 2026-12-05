@@ -251,19 +251,18 @@ function demoSeed() {
   return rows;
 }
 function demoRows() {
-  const sample = sampleKind();
-  if (sample === 'year') return richDemoRows();
-  if (sample === 'month') return demoSeed();
-  return [];
+  // ?demo=1 與 &sample=year 用同一包示範紀錄，算到訪客的昨天。&sample=month 維持近兩週。
+  if (sampleKind() === 'month') return demoSeed();
+  return richDemoRows();
 }
-// ?demo=1&sample=year 用今年的示範紀錄看完整月／年；?ig=month 或 ?ig=year 只顯示分享圖。
+// 示範紀錄跟著訪客的今天走，最後一天永遠是昨天，不會寫死某一個月。今天留白，讓人自己記。
+// ?sample=month 用近兩週。?ig=month 或 ?ig=year 只顯示分享圖。
 function richDemoRows() {
   const rows = [];
-  const end = new Date();
-  end.setHours(12, 0, 0, 0);
-  const cursor = new Date(end.getFullYear(), 0, 1, 12);
+  const endDate = prevDate(today());
+  const cursor = new Date(Number(endDate.slice(0, 4)), 0, 1, 12);
   let index = 0;
-  while (cursor < end) {
+  while (localDateString(cursor) <= endDate) {
     const month = cursor.getMonth();
     const day = cursor.getDate();
     const skip = month <= 7 && (day + month) % 6 === 0;
@@ -309,7 +308,11 @@ function richDemoRows() {
 }
 function preferSampleMonth() {
   if (preferSampleMonth.done) return;
-  if (new URLSearchParams(location.search).get('sample') !== 'year') return;
+  // 今年示範資料在月初可能還沒記到這個月。有資料的最近一個月才看得到月總結。
+  // 只動示範；正式紀錄維持使用者自己選的月份。&sample=month 也維持原樣。
+  const kind = sampleKind();
+  const richDemo = isDemo() && !paidAccess && kind !== 'month';
+  if (kind !== 'year' && !richDemo) return;
   let best = '';
   const counts = new Map();
   cache.forEach(row => {
@@ -318,6 +321,14 @@ function preferSampleMonth() {
   });
   counts.forEach((count, key) => { if (count >= 20 && key > best) best = key; });
   if (best && $('monthPicker')) $('monthPicker').value = best;
+  // 1 月 1 日當天，昨天還在上一年。年分選到有示範紀錄的那一年，年總結才不會是空的。
+  const yearPicker = $('yearPicker');
+  if (yearPicker) {
+    const selectedYear = String(yearPicker.value || '');
+    const hasSelectedYear = cache.some(row => String(row.log_date || '').startsWith(selectedYear));
+    const latestYear = String(cache[cache.length - 1]?.log_date || '').slice(0, 4);
+    if (!hasSelectedYear && latestYear) yearPicker.value = latestYear;
+  }
   preferSampleMonth.done = true;
 }
 function saveDemoRows() { /* 免費體驗資料只存在記憶體，重新載入頁面即重置 */ }
@@ -931,6 +942,7 @@ $('logForm').addEventListener('submit', async e => {
     cache.push({ ...payload, id: `demo-${payload.log_date}` });
     cache = sortRows(cache);
     saveDemoRows();
+    showSavedDemoDate(payload.log_date);
     showDemoSavedCard();
     toast('記好了');
     updateProgress();
@@ -1204,6 +1216,14 @@ function longestStreak(rows) {
   });
   return best;
 }
+// 示範裡訪客自己記的那一天，連續天數要接著昨天往下數，不能因為跨月就從 1 重算。
+function summaryStreak(rows) {
+  const inside = longestStreak(rows);
+  if (!isDemo() || paidAccess || !rows.length) return inside;
+  if (!rows.some(row => String(row.id || '').startsWith('demo-'))) return inside;
+  const last = dateKey(rows[rows.length - 1].log_date);
+  return Math.max(inside, last ? streakEnding(last) : inside);
+}
 function chipGrid(items) {
   const html = statGrid(items);
   return html ? `<div class="stat-grid summary-grid">${html}</div>` : '';
@@ -1218,7 +1238,7 @@ function noteHTML(text) {
 function logItems(rows, scope) {
   if (!rows.length) return [];
   const items = [['記錄天數', `${rows.length} 天`]];
-  const streak = longestStreak(rows);
+  const streak = summaryStreak(rows);
   if (streak >= 2) items.push(['連續記錄', `${streak} 天`]);
   if (scope === 'year') {
     const month = steadiestMonth(rows);
@@ -1228,7 +1248,7 @@ function logItems(rows, scope) {
 }
 function logInner(rows, prev, scope, calendar) {
   if (!rows.length) return '';
-  const streak = longestStreak(rows);
+  const streak = summaryStreak(rows);
   const milestone = streak >= 2 ? encouragement(streak) : '';
   const compare = scope === 'month' ? monthCompare(rows, prev) : '';
   return [
@@ -1288,7 +1308,8 @@ function summaryViewHTML({ scope, rows, prev, stats: s, sentence, charts, detail
     catBlock('body', '體重與身體', bodyInner(s, charts, details))
   ].join('');
   const head = chrome ? `<div class="card summary-switch-card"><div class="section-head"><h2>${chrome.title}</h2>${summarySwitch(chrome.active)}</div></div>` : '';
-  const sample = sampleKind() && !paidAccess ? '<p class="summary-line sample-note">這是示範資料，不是你的紀錄。<a href="?demo=1&locale=zh-TW">回到空白體驗，自己記一餐</a></p>' : '';
+  const sampleBack = sampleKind() ? '<a href="?demo=1&locale=zh-TW">回到免費體驗，自己記一餐</a>' : '';
+  const sample = isDemo() && !paidAccess ? `<p class="summary-line sample-note">這是示範資料，不是你的紀錄。${sampleBack}</p>` : '';
   return `${sample}${head}${cats}${sentence ? `<p class="summary-line">${sentence}</p>` : ''}`;
 }
 function paintCharts(charts) {
@@ -1586,8 +1607,27 @@ function scheduleLoadAll() {
     loadAll();
   }, 0);
 }
+function showSavedDemoDate(date) {
+  const month = String(date || '').slice(0, 7);
+  const year = String(date || '').slice(0, 4);
+  if (month.length === 7 && $('monthPicker')) $('monthPicker').value = month;
+  if (year.length === 4 && $('yearPicker')) $('yearPicker').value = year;
+}
 function applyLoadedLogs(rows) {
-  cache = sortRows(rows || []);
+  let next = rows || [];
+  if (isDemo() && !paidAccess) {
+    const saved = new Map(cache.filter(row => String(row.id || '').startsWith('demo-')).map(row => [dateKey(row.log_date), row]));
+    if (saved.size) {
+      const seen = new Set();
+      next = next.map(row => {
+        const key = dateKey(row.log_date);
+        seen.add(key);
+        return saved.get(key) || row;
+      });
+      saved.forEach((row, key) => { if (!seen.has(key)) next.push(row); });
+    }
+  }
+  cache = sortRows(next);
   preferSampleMonth();
   renderMonth();
   renderYear();
